@@ -12,7 +12,8 @@ import zlib
 from dataclasses import replace
 from typing import Iterable
 
-from .models import KIB, MIB, FileInfo, SkipReason
+from .scanner import CLOUD_ATTRS, FILE_ATTRIBUTE_REPARSE_POINT
+from .models import KIB, MIB, FileInfo
 
 SAMPLE_BYTES_PER_FILE = 256 * KIB
 DEFAULT_TOTAL_BUDGET = 128 * MIB
@@ -76,8 +77,6 @@ def estimate_files(files: Iterable[FileInfo], total_budget: int = DEFAULT_TOTAL_
                    ) -> tuple[tuple[FileInfo, ...], tuple[str, ...]]:
     """Return files with ``estimated_compress_gain_bytes`` filled in.
 
-    Only eligible files are sampled (never cloud placeholders, protected or
-    risky files). Files that changed since the scan become UNSTABLE_FILE.
     """
     out: list[FileInfo] = []
     warnings: list[str] = []
@@ -85,7 +84,7 @@ def estimate_files(files: Iterable[FileInfo], total_budget: int = DEFAULT_TOTAL_
     budget_hit = False
     errors = 0
     for f in files:
-        if not f.eligible or f.suffix in skip_suffixes or f.size_bytes < MIN_FILE_SIZE:
+        if f.attributes & (CLOUD_ATTRS | FILE_ATTRIBUTE_REPARSE_POINT) or f.suffix in skip_suffixes or f.size_bytes < MIN_FILE_SIZE:
             out.append(f)
             continue
         cost = min(f.size_bytes, SAMPLE_BYTES_PER_FILE)
@@ -96,16 +95,17 @@ def estimate_files(files: Iterable[FileInfo], total_budget: int = DEFAULT_TOTAL_
         try:
             st = os.stat(f.path, follow_symlinks=False)
             if st.st_size != f.size_bytes or st.st_mtime != f.modified_timestamp:
-                out.append(replace(f, eligible=False, skip_reason=SkipReason.UNSTABLE_FILE.value))
+                errors += 1
+                out.append(f)
                 continue
             gain = estimate_file_gain(f.path, f.size_bytes)
             used += cost
             out.append(replace(f, estimated_compress_gain_bytes=gain))
         except OSError:
             errors += 1
-            out.append(replace(f, eligible=False, skip_reason=SkipReason.UNREADABLE.value))
+            out.append(f)
     if budget_hit:
         warnings.append("Sıkıştırma örnekleme bütçesi doldu; bazı dosyalar için sıkıştırma tahmini yapılmadı.")
     if errors:
-        warnings.append(f"{errors} dosya örneklenirken okunamadı; yalnızca KEEP önerilir.")
+        warnings.append(f"{errors} dosya için sıkıştırma kazancı hesaplanamadı.")
     return tuple(out), tuple(warnings)

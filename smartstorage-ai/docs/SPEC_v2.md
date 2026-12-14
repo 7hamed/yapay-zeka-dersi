@@ -10,7 +10,6 @@
 | C2 | Scanner scope | The project's own `test_data/` directory is an explicit exception to the "app's own repository" deny rule. Fixture output can also be written anywhere user-content is allowed. | In v1 the fixture lived in `test_data/` inside the repository, which the scanner was required to deny, so the demo folder could not be scanned. |
 | C3 | Goals / fixture scale | The goal input accepts MiB granularity (`step=0.01 GiB`, MiB shown). The real-folder fixture is about 100–200 MiB with MiB-scale goals. GiB-scale goals belong to synthetic scenarios. | Generating several GiB of junk files on a laptop is impractical, and the 1 MiB COMPRESS threshold needs files of a realistic size. |
 | C4 | SA energy | Goal shortfall is normalised by the **goal** instead of by GiB, and `alpha` is calibrated automatically from the instance (see §11). | With MiB-scale goals, `alpha * shortfall / GiB` was negligible, so SA drifted to the zero-cost all-KEEP plan. |
-| C5 | Security | `.streamlit/config.toml` binds the server to `localhost` and disables usage-statistics telemetry. | Streamlit listens on all network interfaces by default, so anyone on the same Wi-Fi could have driven the scanner on the user's machine. Telemetry also contradicts "no internet at runtime". |
 | C6 | Cloud placeholders | Files with `FILE_ATTRIBUTE_OFFLINE`, `RECALL_ON_OPEN` or `RECALL_ON_DATA_ACCESS` (OneDrive Files On-Demand and similar) are never content-sampled and are KEEP-only. | On Windows 11 "Documents" is often OneDrive-backed. Reading bytes from a cloud-only file **downloads it**, and its logical size does not occupy local disk. |
 | C7 | Hard links | Files with `st_nlink > 1` are KEEP-only. | Moving or compressing one link of a hard-linked file frees no space while another link exists. |
 | C8 | Volume identity | Primary method: `os.stat(path).st_dev`, which is the volume serial number on Windows. Mountpoints sharing an `st_dev` are merged into one capacity bucket. The ctypes `GetVolumeNameForVolumeMountPointW` route is optional. | `st_dev` is portable, needs no ctypes and identifies a file's volume and a mountpoint's volume with the same call. |
@@ -54,10 +53,10 @@ You are the lead Python developer, AI-agent engineer, security-conscious filesys
 
 ## 2. USER EXPERIENCE / ACCEPTANCE WALKTHROUGH
 
-1. User runs `streamlit run app.py` locally.
+1. User runs `python dashboard.py` locally.
 2. Top panel shows app title, “Yerel / Önizleme modu — Dosyalar değiştirilmez”.
 3. **[v2/C1]** User picks a mode: **Gerçek klasör** (real folder, the steps below) or **Sentetik senaryo** (synthetic files and simulated volumes with known capacities, no filesystem access). Both modes run identical algorithms.
-3a. User specifies existing folder path(s) with text input; use `Path.resolve(strict=True)` and validate. Streamlit in browser cannot reliably open arbitrary native folder picker; prefer text path input with validation and a convenience example. Do not imply remote browser path maps to their machine.
+3a. User specifies existing folder path(s) with text input; use `Path.resolve(strict=True)` and validate.
 4. App enumerates eligible volumes and displays usage. If volume identity is uncertain, show warning; allow analysis but restrict MOVE.
 5. User selects target freed capacity in GiB using `st.number_input` (slider optional; max based on data). **[v2/C3]** Step 0.01 GiB, and the MiB equivalent is shown next to the input. Target is **additional free space**, not target total free space; label must make this clear.
 6. User toggles `Sıkıştırmaya izin ver`, `Başka hacme taşımaya izin ver`; chooses destination volumes if present; selects `Güvenlik / Dengeli / Hız` priority and protected subdirectories. Important setting can be applied to selected folders (low/normal/high) with optional per-file override later.
@@ -69,28 +68,27 @@ You are the lead Python developer, AI-agent engineer, security-conscious filesys
 ## 3. TECHNOLOGIES / OFFLINE RUNTIME
 
 - Language: Python 3.11+.
-- UI: Streamlit (local app).
+- UI: React (local app).
 - Disk discovery: `psutil`.
 - Data/report: standard `dataclasses`, `pathlib`, `json`, `csv`; `pandas` optional for UI tables.
 - Safe compression **estimation**: `zlib` on bounded byte samples; no archive creation in MVP. `zipfile` optional only for sandbox test demonstration.
 - Algorithms: pure Python `random.Random(seed)`, `math.exp`, no SciPy dependency.
 - Tests: `pytest`; benchmark: standard time `perf_counter`.
 - No internet at runtime; installation of third-party packages may use `pip` at setup.
-- **[v2/C5]** Ship `.streamlit/config.toml` with `server.address = "localhost"`, `server.headless = true` and `browser.gatherUsageStats = false`. Never expose the scanner to the network.
 - `matplotlib` is optional and used only by `scripts/benchmark.py` for plots. The benchmark must still produce CSV output without it.
 - Do not elevate privileges. Any inaccessible files are skipped with warnings.
 
-Exact `requirements.txt` can use compatible version ranges, e.g. `streamlit>=1.32,<2`, `psutil>=5.9,<8`, `pandas>=2,<3`, `pytest>=8,<10`. Pin known working versions if environment allows, but do not invent compatibility claims. Include `python --version` and `pip install -r requirements.txt` in README.
+Exact `requirements.txt` can use compatible version ranges, e.g. `psutil>=5.9,<8`, `pandas>=2,<3`, `pytest>=8,<10`. Pin known working versions if environment allows, but do not invent compatibility claims. Include `python --version` and `pip install -r requirements.txt` in README.
 
 ## 4. MANDATORY REPOSITORY TREE
 
 ```text
 smartstorage-ai/
-  app.py
+  dashboard.py
+  web/
   README.md
   requirements.txt
   .gitignore
-  .streamlit/config.toml   # [v2/C5] localhost only, no telemetry
   docs/                    # SPEC_v1_original.md, SPEC_v2.md, source documents
   smartstorage/
     __init__.py
@@ -122,12 +120,11 @@ smartstorage-ai/
     test_serialization.py
     test_end_to_end.py
     test_importance.py   # [v2]
-    test_app_smoke.py    # [v2] import-only smoke test of app.py
   test_data/             # generated, ignored by git
   results/               # generated benchmark outputs
 ```
 
-Must include `if __name__ == '__main__'` guards where scripts are executable. No circular imports. Make all core algorithms separately testable without invoking Streamlit.
+Must include `if __name__ == '__main__'` guards where scripts are executable. No circular imports. Make all core algorithms separately testable without invoking React.
 
 ## 5. DATA CONTRACTS (TYPE DESIGN)
 
@@ -374,24 +371,9 @@ Pure deterministic templates in Turkish; NO LANGUAGE MODEL. Per action examples:
 
 Always label simulated values “tahmini”, “potansiyel”, “önerilen”. Never say physical capacity has already changed in dry-run.
 
-## 15. STREAMLIT UI SPECIFICATION
+## 15. WEB UI
 
-Use `st.set_page_config(page_title="SmartStorage AI", layout="wide")`.
-
-Suggested sections:
-
-1. **Başlık & güvenlik:** local, read-only, scope warning.
-2. **Tarama ayarları:** absolute source folder path; optional 2nd root. Validate path. “Tara” button.
-3. **Diskler:** tabular mounted volume, total/free GiB; warn about volume identity uncertainty.
-4. **Tercihler:** target additional GiB, allow compression, allow move, destination multiselect, protected subpath entry/list, priority selectbox.
-5. **Analiz:** file number, total size, supported candidates, warning count; optional expandable file metadata table.
-6. **Algoritmalar:** button “Plan oluştur”, optional seed/iterations, Greedy vs SA side-by-side.
-7. **Öneriler:** plan status, source gain estimated, cost, risk, number of affected files, destination capacity impact, action table.
-8. **Dışa aktar:** CSV + JSON with timestamps and parameters; file path privacy warning.
-
-Store scan/results with Streamlit session state keyed by configuration hashes; invalidate stale optimization if inputs change. Catch exceptions and show useful user-facing errors without raw stack traces by default. Core functionality must be importable / tested without Streamlit.
-
-The simplified, separate `presentation/app.py` entry point adds a target-space input and opt-in Archive / Move / Delete recommendations. Archive savings are estimated from compression samples. Move requires an existing destination directory on a different eligible drive. It compares all three search algorithms; like the original UI, it only proposes actions and never modifies files.
+See web/README.md for the React wizard and dashboard.py API.
 
 ## 16. CSV / JSON REPORT CONTRACT
 
@@ -444,7 +426,7 @@ Benchmark:
 - **[v2/C17]** Include at least one adversarial "greedy trap" scenario family and a tiny exhaustive family. Report `gap_to_optimum = cost / optimum - 1` where the optimum is known.
 - Record `scenario_id, algorithm, seed, n_files, n_volumes, goal_bytes, feasible, estimated_gain_bytes, total_cost, n_changed_files, runtime_ms`.
 - Compute SA mean/std cost on *feasible runs only*, and feasible rate; do not mislead by dropping failures without stating denominator.
-- Create at least two plots: cost comparison and runtime vs n_files (matplotlib optional; Streamlit built-in bar/line adequate).
+- Create at least two plots: cost comparison and runtime vs n_files (matplotlib optional; bar/line plots adequate).
 - For tiny toy sets (<=8 files, 2-3 actions each), exhaustively enumerate assignments to calculate true optimum and compare algorithm gaps. Do not brute-force 1000-file problems.
 
 ## 18. REQUIRED TEST MATRIX
@@ -488,7 +470,7 @@ Provide UI warning text in Turkish and structured codes in JSON. Be careful: the
 
 ## 20. MILESTONE-BASED BUILD ORDER / DELIVERY
 
-**Milestone 1 — runnable skeleton:** requirements, README, app.py, importable modules; launch app showing safe local banner; pytest smoke. Commit/log result.
+**Milestone 1 — runnable skeleton:** requirements, README, dashboard.py, importable modules; launch app showing safe local banner; pytest smoke. Commit/log result.
 
 **Milestone 2 — perception and data:** scanner, disk inventory, safe path validation, generated fixture, typed models, scanner tests.
 
@@ -547,7 +529,7 @@ Only after all mandatory tests pass:
 
 Project is done only if all checkboxes hold:
 
-- [ ] Works locally using `streamlit run app.py`.
+- [ ] Works locally using `python dashboard.py`.
 - [ ] No pretrained/trained ML model, cloud API or LLM required.
 - [ ] Reads only user-selected, safe local roots; no unsafe writes/deletes.
 - [ ] Shows source volume and eligible destination volumes; same-volume move never gains space.
@@ -558,7 +540,7 @@ Project is done only if all checkboxes hold:
 - [ ] Only feasible plans are labeled FEASIBLE; unreachable/unknown case explained.
 - [ ] Compares Greedy, Hill Climbing and SA on identical inputs and displays estimate and runtime. **[v2/C14]**
 - [ ] Synthetic scenario mode in the UI demonstrates MOVE and destination capacity on a single-volume laptop. **[v2/C1]**
-- [ ] Streamlit is bound to localhost with telemetry disabled. **[v2/C5]**
+- [ ] The API is bound to localhost with telemetry disabled. **[v2/C5]**
 - [ ] CSV/JSON reports and deterministic Turkish explanations available.
 - [ ] All tests run with `pytest -q`; summary recorded truthfully.
 - [ ] Synthetic fixture and benchmark commands work; results reproducible.
@@ -566,4 +548,4 @@ Project is done only if all checkboxes hold:
 
 ## 25. FINAL COMMAND FOR CODING AI
 
-**Now implement the project end-to-end, not merely a plan.** Create files in the repository tree above; implement safety-first file scanning, typed models, volume-aware action generation, transparent estimators and cost function, a deterministic Greedy baseline, a genuine seeded Simulated Annealing search with best-feasible tracking, a Streamlit GUI in Turkish, plan reports, synthetic fixtures, unit/integration tests, and benchmark runner. Test the real code. Return the actual folder/file outputs plus exact Windows installation/run instructions, tests run and outcomes, and any remaining limitations. If some environment-specific API is unavailable, provide conservative fallback without claiming unsupported operations work. **Do not execute destructive file actions.**
+**Now implement the project end-to-end, not merely a plan.** Create files in the repository tree above; implement safety-first file scanning, typed models, volume-aware action generation, transparent estimators and cost function, a deterministic Greedy baseline, a genuine seeded Simulated Annealing search with best-feasible tracking, a React GUI in Turkish, plan reports, synthetic fixtures, unit/integration tests, and benchmark runner. Test the real code. Return the actual folder/file outputs plus exact Windows installation/run instructions, tests run and outcomes, and any remaining limitations. If some environment-specific API is unavailable, provide conservative fallback without claiming unsupported operations work. **Do not execute destructive file actions.**

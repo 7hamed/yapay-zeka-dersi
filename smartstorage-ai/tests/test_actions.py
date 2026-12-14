@@ -10,14 +10,14 @@ def kinds(p, i=None):
 
 
 def test_every_file_has_keep_first():
-    p = build_problem([fi("a", 100, 60), fi("b", 10), fi("c", 5, protected=True)], disks(10), prefs(50))
+    p = build_problem([fi("a", 100, 60), fi("b", 10), fi("c", 5, importance=9)], disks(10), prefs(50))
     for cands in p.candidates:
         assert cands[0].kind == ActionKind.KEEP and cands[0].total_cost == 0
 
 
-def test_protected_only_keep():
-    p = build_problem([fi("a", 100, 60, protected=True)], disks(10), prefs(50))
-    assert kinds(p) == [ActionKind.KEEP]
+def test_high_score_still_allows_actions():
+    p = build_problem([fi("a", 100, 60, importance=9)], disks(10), prefs(50))
+    assert set(kinds(p)) == {ActionKind.KEEP, ActionKind.COMPRESS, ActionKind.MOVE}
 
 
 def test_compress_disabled_no_compress():
@@ -30,15 +30,15 @@ def test_move_disabled_no_move():
     assert ActionKind.MOVE not in kinds(p)
 
 
-def test_delete_is_opt_in_and_cannot_change_protected_files():
-    files = [fi("a", 100), fi("b", 100, protected=True)]
+def test_delete_is_opt_in_for_all_scores():
+    files = [fi("a", 100), fi("b", 100, importance=9)]
     default_problem = build_problem(files, disks(), prefs(50, move=False))
     delete_problem = build_problem(files, disks(), prefs(50, compress=False, move=False,
                                                         allow_delete=True))
 
     assert ActionKind.DELETE not in kinds(default_problem, 0)
     assert ActionKind.DELETE in kinds(delete_problem, 0)
-    assert ActionKind.DELETE not in kinds(delete_problem, 1)
+    assert ActionKind.DELETE in kinds(delete_problem, 1)
 
 
 def test_move_never_within_same_volume():

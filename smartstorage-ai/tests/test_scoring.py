@@ -80,8 +80,8 @@ def test_keep_cost_zero_and_goal_zero_all_keep_optimal():
 
 
 def test_hard_constraint_not_overridable_by_cost():
-    p = build_problem([fi("a", 100, 60, protected=True), fi("b", 10)], disks(10), prefs(50))
-    # forge a "free" compress action for the protected file
+    p = build_problem([fi("a", 100, 60), fi("b", 10)], disks(10), prefs(50, compress=False))
+    # forge a "free" compress action despite compression being disabled
     from dataclasses import replace
     forged = replace(p.candidates[1][1], id="a:COMPRESS:-", file_id="a", total_cost=-100.0,
                      kind=ActionKind.COMPRESS, destination_volume_id=None,

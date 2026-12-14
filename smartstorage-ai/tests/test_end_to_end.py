@@ -14,7 +14,7 @@ def test_fixture_scan_plan_serialize_no_changes(tmp_path):
     subprocess.run([sys.executable, str(ROOT / "scripts" / "make_fixture.py"), "--out", str(out),
                     "--scale", "0.3"], check=True, capture_output=True)
     before = snapshot(out)
-    scan_res = analyze_folders([str(out)], protected_roots=[str(out / "Önemli")])
+    scan_res = analyze_folders([str(out)])
     assert len(scan_res.files) >= 15
     assert any(f.estimated_compress_gain_bytes > 0 for f in scan_res.files)
     disks, _ = discover_disks()
@@ -24,10 +24,6 @@ def test_fixture_scan_plan_serialize_no_changes(tmp_path):
     assert [r.algorithm for r in comp.results] == ["greedy", "hill_climbing", "simulated_annealing"]
     for r in comp.results:
         assert r.feasible
-        for fid, aid in r.plan.items():
-            f = next(x for x in problem.files if x.file_id == fid)
-            if f.protected:
-                assert aid.endswith(":KEEP:-")
         to_csv(problem, r)
         json.loads(to_json(problem, r))
     impossible = plan_for_scan(scan_res, disks, Preferences(scan_res.source_volume_id, 10 * 1024 * MIB, True, False))

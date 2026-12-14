@@ -28,9 +28,9 @@ You are the lead Python developer, AI-agent engineer, security-conscious filesys
 
 ## 2. USER EXPERIENCE / ACCEPTANCE WALKTHROUGH
 
-1. User runs `streamlit run app.py` locally.
+1. User runs `python dashboard.py` locally.
 2. Top panel shows app title, “Yerel / Önizleme modu — Dosyalar değiştirilmez”.
-3. User specifies existing folder path(s) with text input; use `Path.resolve(strict=True)` and validate. Streamlit in browser cannot reliably open arbitrary native folder picker; prefer text path input with validation and a convenience example. Do not imply remote browser path maps to their machine.
+3. User specifies existing folder path(s) with text input; use `Path.resolve(strict=True)` and validate.
 4. App enumerates eligible volumes and displays usage. If volume identity is uncertain, show warning; allow analysis but restrict MOVE.
 5. User selects target freed capacity in GiB using `st.number_input` (slider optional; max based on data). Target is **additional free space**, not target total free space; label must make this clear.
 6. User toggles `Sıkıştırmaya izin ver`, `Başka hacme taşımaya izin ver`; chooses destination volumes if present; selects `Güvenlik / Dengeli / Hız` priority and protected subdirectories. Important setting can be applied to selected folders (low/normal/high) with optional per-file override later.
@@ -42,7 +42,7 @@ You are the lead Python developer, AI-agent engineer, security-conscious filesys
 ## 3. TECHNOLOGIES / OFFLINE RUNTIME
 
 - Language: Python 3.11+.
-- UI: Streamlit (local app).
+- UI: React (local app).
 - Disk discovery: `psutil`.
 - Data/report: standard `dataclasses`, `pathlib`, `json`, `csv`; `pandas` optional for UI tables.
 - Safe compression **estimation**: `zlib` on bounded byte samples; no archive creation in MVP. `zipfile` optional only for sandbox test demonstration.
@@ -51,13 +51,14 @@ You are the lead Python developer, AI-agent engineer, security-conscious filesys
 - No internet at runtime; installation of third-party packages may use `pip` at setup.
 - Do not elevate privileges. Any inaccessible files are skipped with warnings.
 
-Exact `requirements.txt` can use compatible version ranges, e.g. `streamlit>=1.32,<2`, `psutil>=5.9,<8`, `pandas>=2,<3`, `pytest>=8,<10`. Pin known working versions if environment allows, but do not invent compatibility claims. Include `python --version` and `pip install -r requirements.txt` in README.
+Exact `requirements.txt` can use compatible version ranges, e.g. `psutil>=5.9,<8`, `pandas>=2,<3`, `pytest>=8,<10`. Pin known working versions if environment allows, but do not invent compatibility claims. Include `python --version` and `pip install -r requirements.txt` in README.
 
 ## 4. MANDATORY REPOSITORY TREE
 
 ```text
 smartstorage-ai/
-  app.py
+  dashboard.py
+  web/
   README.md
   requirements.txt
   .gitignore
@@ -92,7 +93,7 @@ smartstorage-ai/
   results/               # generated benchmark outputs
 ```
 
-Must include `if __name__ == '__main__'` guards where scripts are executable. No circular imports. Make all core algorithms separately testable without invoking Streamlit.
+Must include `if __name__ == '__main__'` guards where scripts are executable. No circular imports. Make all core algorithms separately testable without invoking React.
 
 ## 5. DATA CONTRACTS (TYPE DESIGN)
 
@@ -293,22 +294,9 @@ Pure deterministic templates in Turkish; NO LANGUAGE MODEL. Per action examples:
 
 Always label simulated values “tahmini”, “potansiyel”, “önerilen”. Never say physical capacity has already changed in dry-run.
 
-## 15. STREAMLIT UI SPECIFICATION
+## 15. WEB UI
 
-Use `st.set_page_config(page_title="SmartStorage AI", layout="wide")`.
-
-Suggested sections:
-
-1. **Başlık & güvenlik:** local, read-only, scope warning.
-2. **Tarama ayarları:** absolute source folder path; optional 2nd root. Validate path. “Tara” button.
-3. **Diskler:** tabular mounted volume, total/free GiB; warn about volume identity uncertainty.
-4. **Tercihler:** target additional GiB, allow compression, allow move, destination multiselect, protected subpath entry/list, priority selectbox.
-5. **Analiz:** file number, total size, supported candidates, warning count; optional expandable file metadata table.
-6. **Algoritmalar:** button “Plan oluştur”, optional seed/iterations, Greedy vs SA side-by-side.
-7. **Öneriler:** plan status, source gain estimated, cost, risk, number of affected files, destination capacity impact, action table.
-8. **Dışa aktar:** CSV + JSON with timestamps and parameters; file path privacy warning.
-
-Store scan/results with Streamlit session state keyed by configuration hashes; invalidate stale optimization if inputs change. Catch exceptions and show useful user-facing errors without raw stack traces by default. Core functionality must be importable / tested without Streamlit.
+See web/README.md for the React wizard and dashboard.py API.
 
 ## 16. CSV / JSON REPORT CONTRACT
 
@@ -356,7 +344,7 @@ Benchmark:
 - Greedy one run per scenario; SA 10 seeds per scenario.
 - Record `scenario_id, algorithm, seed, n_files, n_volumes, goal_bytes, feasible, estimated_gain_bytes, total_cost, n_changed_files, runtime_ms`.
 - Compute SA mean/std cost on *feasible runs only*, and feasible rate; do not mislead by dropping failures without stating denominator.
-- Create at least two plots: cost comparison and runtime vs n_files (matplotlib optional; Streamlit built-in bar/line adequate).
+- Create at least two plots: cost comparison and runtime vs n_files (matplotlib optional; bar/line plots adequate).
 - For tiny toy sets (<=8 files, 2-3 actions each), exhaustively enumerate assignments to calculate true optimum and compare algorithm gaps. Do not brute-force 1000-file problems.
 
 ## 18. REQUIRED TEST MATRIX
@@ -396,7 +384,7 @@ Provide UI warning text in Turkish and structured codes in JSON. Be careful: the
 
 ## 20. MILESTONE-BASED BUILD ORDER / DELIVERY
 
-**Milestone 1 — runnable skeleton:** requirements, README, app.py, importable modules; launch app showing safe local banner; pytest smoke. Commit/log result.
+**Milestone 1 — runnable skeleton:** requirements, README, dashboard.py, importable modules; launch app showing safe local banner; pytest smoke. Commit/log result.
 
 **Milestone 2 — perception and data:** scanner, disk inventory, safe path validation, generated fixture, typed models, scanner tests.
 
@@ -453,7 +441,7 @@ Only after all mandatory tests pass:
 
 Project is done only if all checkboxes hold:
 
-- [ ] Works locally using `streamlit run app.py`.
+- [ ] Works locally using `python dashboard.py`.
 - [ ] No pretrained/trained ML model, cloud API or LLM required.
 - [ ] Reads only user-selected, safe local roots; no unsafe writes/deletes.
 - [ ] Shows source volume and eligible destination volumes; same-volume move never gains space.
@@ -470,4 +458,4 @@ Project is done only if all checkboxes hold:
 
 ## 25. FINAL COMMAND FOR CODING AI
 
-**Now implement the project end-to-end, not merely a plan.** Create files in the repository tree above; implement safety-first file scanning, typed models, volume-aware action generation, transparent estimators and cost function, a deterministic Greedy baseline, a genuine seeded Simulated Annealing search with best-feasible tracking, a Streamlit GUI in Turkish, plan reports, synthetic fixtures, unit/integration tests, and benchmark runner. Test the real code. Return the actual folder/file outputs plus exact Windows installation/run instructions, tests run and outcomes, and any remaining limitations. If some environment-specific API is unavailable, provide conservative fallback without claiming unsupported operations work. **Do not execute destructive file actions.**
+**Now implement the project end-to-end, not merely a plan.** Create files in the repository tree above; implement safety-first file scanning, typed models, volume-aware action generation, transparent estimators and cost function, a deterministic Greedy baseline, a genuine seeded Simulated Annealing search with best-feasible tracking, a React GUI in Turkish, plan reports, synthetic fixtures, unit/integration tests, and benchmark runner. Test the real code. Return the actual folder/file outputs plus exact Windows installation/run instructions, tests run and outcomes, and any remaining limitations. If some environment-specific API is unavailable, provide conservative fallback without claiming unsupported operations work. **Do not execute destructive file actions.**

@@ -4,10 +4,11 @@ Ratio greedy is a baseline, not an optimality proof.
 """
 from __future__ import annotations
 
+import heapq
 import time
 
-from .models import ActionKind, OptimizationResult, Problem
-from .scoring import EPSILON, build_result
+from .models import OptimizationResult, Problem
+from .scoring import PlanState, build_result
 
 
 def greedy_plan(problem: Problem, prune: bool = True) -> tuple[tuple[int, ...], dict]:
@@ -20,44 +21,54 @@ def greedy_plan(problem: Problem, prune: bool = True) -> tuple[tuple[int, ...], 
     if goal <= 0:
         return tuple(plan), diag
 
-    items = []
-    for i, (f, cands) in enumerate(zip(problem.files, problem.candidates)):
-        for j, c in enumerate(cands):
-            if j == 0 or c.source_gain_bytes <= 0:
-                continue
-            items.append((-(c.source_gain_bytes / (c.total_cost + EPSILON)),
-                          -c.source_gain_bytes, f.file_id, c.id, i, j))
-    items.sort()
-    diag["considered"] = len(items)
+    state = PlanState(problem, plan)
+    heap = []
 
-    usage = {d: 0 for d in problem.capacities}
-    gain = 0
-    for *_, i, j in items:
-        if gain >= goal:
-            break
-        if plan[i] != 0:
+    def rank(i, j):
+        gain, cost, ok = state.try_changes([(i, j)])
+        useful = min(goal, gain) - state.gain
+        if useful <= 0 or not ok:
+            return None
+        delta = cost - state.cost
+        # Nonpositive marginal costs come first. For positive costs minimize
+        # cost per useful byte, equivalent to maximizing useful gain per cost.
+        return (delta if delta <= 0 else delta / useful, -useful, i, j)
+
+    def enqueue(i):
+        for j in range(1, len(problem.candidates[i])):
+            item = rank(i, j)
+            if item is not None:
+                heapq.heappush(heap, (item, state.choice[i]))
+                diag["considered"] += 1
+
+    for i in range(n):
+        enqueue(i)
+    # Increasing pressure and shrinking useful gain can only worsen a queued
+    # rank. Refresh the leader lazily, invalidating changed files separately.
+    while heap and state.gain < goal:
+        (_, _, i, j), previous = heapq.heappop(heap)
+        if state.choice[i] != previous:
             continue
-        c = problem.candidates[i][j]
-        if c.kind == ActionKind.MOVE:
-            d = c.destination_volume_id
-            if usage[d] + c.destination_use_bytes > problem.capacities[d]:
-                continue
-            usage[d] += c.destination_use_bytes
-        plan[i] = j
-        gain += c.source_gain_bytes
+        current = rank(i, j)
+        if current is None:
+            continue
+        if heap and current > heap[0][0]:
+            heapq.heappush(heap, (current, previous))
+            continue
+        state.apply([(i, j)])
         diag["selected"] += 1
+        if state.gain < goal:
+            enqueue(i)  # e.g. upgrade compression to a full move if needed
 
-    if prune and gain >= goal:
-        chosen = [i for i in range(n) if plan[i] != 0]
-        chosen.sort(key=lambda i: (-problem.candidates[i][plan[i]].total_cost,
-                                   problem.files[i].file_id))
+    if prune and state.feasible:
+        chosen = [i for i, j in enumerate(state.choice) if j]
+        chosen.sort(key=lambda i: -problem.candidates[i][state.choice[i]].total_cost)
         for i in chosen:
-            g = problem.candidates[i][plan[i]].source_gain_bytes
-            if gain - g >= goal:
-                plan[i] = 0
-                gain -= g
+            gain, cost, ok = state.try_changes([(i, 0)])
+            if ok and gain >= goal and cost <= state.cost:
+                state.apply([(i, 0)])
                 diag["pruned"] += 1
-    return tuple(plan), diag
+    return tuple(state.choice), diag
 
 
 def greedy(problem: Problem, prune: bool = True) -> OptimizationResult:

@@ -9,6 +9,8 @@ destination.
 from __future__ import annotations
 
 import os
+import shutil
+from pathlib import Path
 from typing import Iterable
 
 from .models import DiskInfo, MIB
@@ -121,3 +123,25 @@ def find_disk(disks: Iterable[DiskInfo], volume_id: str) -> DiskInfo | None:
 def disk_for_path(disks: Iterable[DiskInfo], path: str) -> DiskInfo | None:
     vid = volume_id_for_path(path)
     return find_disk(disks, vid) if vid else None
+
+
+def read_volume(path: str, source_id: str, *, destination: bool) -> DiskInfo:
+    """Read an existing local directory's actual volume without writing to it."""
+    folder = Path(path)
+    if not folder.is_absolute() or folder.drive.startswith("\\\\"):
+        raise ValueError("Mevcut bir yerel klasörün tam yolunu girin.")
+    folder = folder.resolve(strict=True)
+    if not folder.is_dir() or folder.drive.startswith("\\\\"):
+        raise ValueError("Yerel bir klasör seçin.")
+    vid = volume_id_for_path(str(folder))
+    if not vid or (not destination and vid != source_id):
+        raise ValueError("Disk kimliği doğrulanamadı.")
+    if destination and vid == source_id:
+        raise ValueError("Aynı diskte taşıma alan açmaz. Başka bir disk veya simülasyon seçin.")
+    writable = os.access(folder, os.W_OK)
+    if destination and not writable:
+        raise ValueError("Hedef klasöre yazma izni yok.")
+    usage = shutil.disk_usage(folder)
+    return DiskInfo(vid, str(folder), usage.total, usage.free, writable, destination)
+
+

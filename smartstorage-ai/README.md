@@ -1,6 +1,6 @@
 # SmartStorage AI — Yerel Akıllı Depolama Optimizasyon Ajanı
 
-> **Yerel / Önizleme modu — Dosyalar değiştirilmez.** SmartStorage AI yalnızca seçtiğiniz klasörlerin meta verisini okur ve bir **öneri planı** üretir. Taşıma, sıkıştırma veya silme yapmaz. Gösterilen tüm kazançlar **tahminidir**.
+> **İlk dört adım önizlemedir.** Beşinci adımda onayladığınız işlemler gerçek dosyaları değiştirir. Silme kalıcıdır. Planlardaki kazançlar tahminidir.
 
 Yapay Zekâ dersi projesi · 14 günlük MVP · Python 3.11/3.12 · Windows 11 hedefli (Linux/macOS'ta da çalışır, garanti verilmez).
 Teknik şartname: [`docs/SPEC_v2.md`](docs/SPEC_v2.md) (v1'e göre yapılan 18 değişiklik ve gerekçeleri dosyanın başındaki tabloda).
@@ -26,7 +26,7 @@ Ajan, **her dosya için** tek bir eylem seçer:
 
 Amaç **en çok dosyayı değiştirmek değil**, hedefe **en düşük toplam müdahale maliyetiyle** ulaşmaktır. Uygun plan yoksa sistem bunu dürüstçe söyler (`PROVEN_INFEASIBLE` veya `NO_FEASIBLE_FOUND`).
 
-**Temel sınırlamalar:** Sistem yalnızca öneri üretir; kazançlar tahmindir; sadece seçilen klasörler taranır (varsayılan en fazla 2000 dosya).
+Sadece seçilen klasörler taranır (varsayılan en fazla 2000 dosya).
 
 ## 2. Bu neden bir yapay zekâ projesi? (Model eğitimi yok!)
 
@@ -36,9 +36,9 @@ Yapay zekâ yalnızca model eğitimi değildir. Bu proje dersin **klasik yapay z
 
 | | |
 |---|---|
-| **P**erformans | Kaynak hacimde hedef ek boş alan; minimum toplam müdahale maliyeti; korunan dosyalara ve kapasitelere uyum; açıklanabilir öneriler |
+| **P**erformans | Kaynak hacimde hedef ek boş alan; minimum toplam müdahale maliyeti; kapasitelere uyum; açıklanabilir öneriler |
 | **E**nvironment (çevre) | Yerel dosya sistemi meta verisi, kaynak/hedef hacimler, kullanıcı tercihleri. Kısmen gözlenebilir: dosyanın gerçek önemi ve gerçek sıkıştırılabilirliği bilinmez |
-| **A**ctuators (eyleyiciler) | KEEP / COMPRESS / MOVE / isteğe bağlı DELETE **öneri** planı, CSV/JSON rapor. MVP'de diskte değişiklik yoktur |
+| **A**ctuators (eyleyiciler) | KEEP / COMPRESS / MOVE / DELETE planı ve dosya bazında onaylanan işlemler |
 | **S**ensors (algılayıcılar) | Klasör tarama, dosya meta verisi, sınırlı içerik örneklemesi, `psutil` hacim bilgisi, kullanıcı girdileri |
 
 Döngü: **algıla** (tara) → **düşün** (aday eylemleri üret, maliyetleri hesapla, ara) → **eyle** (planı öner ve gerekçelendir).
@@ -52,57 +52,39 @@ Döngü: **algıla** (tara) → **düşün** (aday eylemleri üret, maliyetleri 
 
 ### Üç algoritma (aynı girdi, aynı maliyet fonksiyonu)
 
-1. **Açgözlü (Greedy)** — temel yöntem. Eylemleri `kazanç / maliyet` oranına göre sıralar ve hedefe ulaşana kadar seçer. Ardından gereksiz eylemleri geri alan bir **budama** adımı uygular. Çok hızlıdır ama “miyop”tur, optimumu garanti etmez.
+1. **Açgözlü (Greedy)** — temel yöntem. Her adımda kalan hedefe katkıyı ve plan maliyetindeki değişimi dikkate alır. Ardından gereksiz eylemleri geri alan bir **budama** adımı uygular. Çok hızlıdır ama “miyop”tur, optimumu garanti etmez.
 2. **Tepe Tırmanma (Hill Climbing)** — SA ile aynı komşuluk ve aynı enerji, ama **sıcaklık 0**: yalnızca iyileştiren adımları kabul eder. Yerel optimuma takılabilir. Sıcaklığın katkısını ölçmek için **ablasyon** amaçlı eklendi.
 3. **Benzetimli Tavlama (Simulated Annealing)** — Greedy planından başlar; 1–2 dosyanın eylemini değiştiren komşular üretir. Daha kötü bir komşuyu `exp(-Δ/T)` olasılığıyla kabul ederek yerel optimumdan kaçar. Sıcaklık `T ← T · 0,995` ile düşer. Hedefe göre **onarım** hamlesi içerir; en iyi **uygun** planı ayrıca saklar. `seed` ile tekrarlanabilir.
 
 ## 3. Kurulum ve çalıştırma (Windows)
 
-Python 3.11 veya 3.12 gerekir: `python --version`
+Python 3.12 ve Node.js 22 ile proje kökünde çalıştırın.
 
-**PowerShell:**
 ```powershell
-cd smartstorage-ai
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-python scripts\make_fixture.py
-streamlit run app.py
-```
-PowerShell betik izni hatası alırsanız sistem genelinde izinleri gevşetmeyin; **CMD** kullanın.
-
-**CMD:**
-```bat
-cd smartstorage-ai
-py -3.11 -m venv .venv
-.venv\Scripts\activate.bat
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-python scripts\make_fixture.py
-streamlit run app.py
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm.cmd --prefix web ci
+npm.cmd --prefix web run build
+.\.venv\Scripts\python.exe dashboard.py
 ```
 
-Tarayıcıda `http://localhost:8501` açılır. Uygulama `.streamlit/config.toml` ile **yalnızca bu bilgisayara** (`localhost`) bağlanır ve Streamlit telemetrisi kapalıdır. Aynı Wi-Fi'deki biri uygulamanıza erişemez.
+http://127.0.0.1:8765 adresinde kaynak klasörün tam yolunu yazın veya yapıştırın ve **Taramayı başlat** düğmesine basın.
 
-Sade dosya tarama ve planlama arayüzünü çalıştırmak için proje kökünde `streamlit run presentation\app.py` komutunu kullanın. Tarama sonrasında klasörler ağaç görünümünde listelenir. Her dosya önem puanını kapsayan klasörden devralır; bir klasör puanını değiştirmek alt öğelere uygulanır, tek bir dosyayı veya alt klasörü ayrıca değiştirebilir ve **Inherit** ile tekrar devralmaya alabilirsiniz. Planlama bu bireysel puanları kullanır. Hedef boş alanı girin, arşivleme/sıkıştırma, taşıma ve silme önerilerine izin verin; **Keep** her zaman kullanılabilir. Test aşamasında taşıma için aynı sürücü dâhil herhangi bir var olan klasör seçilebilir. Aynı sürücü hedefi ayrı bir simüle edilmiş hedef olarak planlanır; gerçek bir taşıma aynı sürücüde fiziksel olarak boş alan açmaz. Hiçbir dosya taşınmaz veya silinmez. Uygulama Greedy, Hill Climbing ve Simulated Annealing planlarını karşılaştırır.
+**Planlar** adımında uygun bir plan seçip **Onaya geç** düğmesine basın. **İptal et** dosyaya dokunmaz. **Onayla** düğmesine tek tıklama, ek onay istemeden ilgili dosyanın işlemini hemen başlatır. İlk onaydan sonra plan değiştirmek için yeniden tarayın. Örnek klasörde de onaylar gerçektir.
 
-Arşivleme kazancı örneklemeye dayalı tahmindir; gerçek bir arşiv oluşturulmaz. Taşıma ve silme yalnızca planda önerilir; hiçbir dosya değiştirilmez. Eski arayüz `streamlit run app.py` ile değişmeden kullanılabilir.
+- **Sil** dosyayı Geri Dönüşüm Kutusu’na göndermeden siler.
+- **Taşı** dosyayı aynı adla başka bir diskteki gerçek hedef klasöre yazar. Sanal hedef yalnızca planlama içindir.
+- **Sıkıştır** aynı klasörde dosya adına `.zip` ekleyerek arşiv oluşturur. Alan kazandırmazsa kaynak korunur.
+- Taşıma ve sıkıştırmada mevcut hedefin üzerine yazılmaz. Kaynak ancak içerik SHA-256 ile doğrulandıktan sonra silinir. Özel izinlerin ve dosya üst verilerinin korunması garanti edilmez.
 
-## 4. Demo senaryosu (sunum için)
+## 4. Önem ve kopyalar
 
-`python scripts/make_fixture.py` komutu `test_data/demo_kullanici/` altında yaklaşık 140 MiB **tamamen sentetik** dosya üretir: loglar, CSV/JSON, rastgele “video/foto”, ZIP, `.db`/`.exe`, boş dosya, Türkçe karakterli adlar ve korunacak `Önemli/` klasörü. Kişisel veri içermez.
-
-1. **Gerçek klasör** modu: Yol ve `Önemli` koruması otomatik dolar → **Tara**. Analiz bölümünde `.db`/`.exe` dosyalarının “riskli tür” nedeniyle yalnızca KEEP olduğunu gösterin.
-2. Hedef olarak örn. **0,03 GiB (~31 MiB)** girin → **Plan oluştur** → üç algoritmanın karşılaştırması ve Türkçe gerekçeler.
-3. **Sıkıştırmaya izin ver** kutusunu kapatın → plan geçersizleşir; yeniden oluşturun → tek diskli makinede `PROVEN_INFEASIBLE` (taşıma hedefi yok).
-4. **Sentetik senaryo (demo)** modu → 100 dosya, D: 5 GiB, E: 2 GiB → hedef 3 GiB → MOVE önerileri ve **hedef kapasite** tablosu.
-5. D: boş alanını **0,3 GiB** yapın, sıkıştırmayı kapatın → sistem hedef diski aşan bir taşıma **önermez**, imkânsızlığı kanıtla açıklar.
-6. **Greedy tuzağı (10 dosya)** senaryosu (seed 6) → Greedy'nin miyopluğu; SA'nın daha düşük maliyetli plan bulması. **Gelişmiş** panelinden seed değiştirerek tekrarlanabilirliği gösterin.
-7. Hedefi çok büyük yapın (örn. 500 GiB) → `HEDEF KANITLANABİLİR ŞEKİLDE İMKÂNSIZ` ve neden kodları.
-8. CSV/JSON raporu indirin (dosyalar değişmez).
-
-> Tek diskli bir dizüstünde gerçek klasör modunda MOVE önerisi çıkmaması **doğru davranıştır**. Aynı hacim içinde taşıma yer açmaz. Taşımayı göstermek için sentetik modu kullanın.
+Klasör puanları alt öğelere aktarılır. Elle verilen 1–9 puanı önceliklidir.
+Aynı boyuttaki adayların tüm içeriği yerel olarak okunur ve SHA-256 değerleri karşılaştırılır.
+Ad, oluşturma, değiştirme ve son erişim zamanları referans seçiminde kullanılır.
+Son erişim zamanı dosyanın kullanıcı tarafından en son açıldığı anı kesin olarak göstermez.
+Diğer kopyalar otomatik 0 alır. Dosyaya elle puan verilirse bu değer değişir.
+Referans için silme önerilmez. Taşıma hedefi simülasyon veya gerçek disk olabilir.
 
 ## 5. “Ek boş alan” ve birimler
 
@@ -110,26 +92,19 @@ Arşivleme kazancı örneklemeye dayalı tahmindir; gerçek bir arşiv oluşturu
 - İçeride her şey **bayt** (tam sayı) olarak tutulur. Arayüz ikili birimleri kullanır: **1 KiB = 1024 B**, **1 MiB = 1024² B**, **1 GiB = 1024³ B**. Windows Gezgini “GB” yazar ama aslında GiB gösterir; disk üreticileri ise GB = 10⁹ kullanır.
 - Kazanç **mantıksal dosya boyutundan** tahmin edilir. Diskte ayrılan gerçek alan küme (cluster) artığı, NTFS sıkıştırması veya seyrek (sparse) dosyalar nedeniyle farklı olabilir.
 
-## 6. Güvenlik: dry-run, otomatik silme yok
+## 6. Güvenlik ve önizleme
 
-- Kod tabanında yazma/taşıma/silme çağrısı **yoktur**; bunu bir test kontrol eder (`tests/test_app_smoke.py`). Dosyalar yalnızca okunur. Sıkıştırma tahmini için dosya başına en fazla 256 KiB örnek okunur.
 - **Taranmayan alanlar:** hacim kökü (`C:\`), Windows, Program Files, ProgramData, AppData, Geri Dönüşüm Kutusu, System Volume Information, sanal ortamlar, `.git`, uygulamanın kendi klasörü. Tek istisna `test_data/` klasörüdür.
 - Sembolik bağlantı/junction/reparse point izlenmez. Başka bir hacme bağlanmış klasöre girilmez. Yollar `os.path.commonpath` ile karşılaştırılır (`C:\Data`, `C:\Database`'i kapsamaz).
-- **Yalnızca KEEP uygulanan dosyalar:**
-  - korunan klasörler;
-  - riskli türler (`.db .sqlite .pst .exe .dll .sys .vhdx .lock` …);
-  - **sabit bağlantılı** dosyalar (taşımak yer açmaz);
-  - **OneDrive gibi bulut yer tutucuları** (içeriği okunmaz, aksi hâlde dosya buluttan indirilirdi);
-  - son 10 dakikada değişmiş, boş veya okunamayan dosyalar;
-  - tarama ile tahmin arasında değişen dosyalar.
-- Tarama ve kazanç değerleri bir **anlık görüntüdür**. Gelecekte bir “uygula” modülü yazılırsa, her işlemden önce yeniden doğrulama gerekir.
+- Dosya kilitleri kaldırıldı. İçerik okunamıyorsa sıkıştırma tahmini yapılamaz ancak taşıma ve silme önerileri değerlendirilebilir.
+- Her işlemden önce dosya kimliği, boyutu ve değiştirme zamanı tarama verileriyle karşılaştırılır.
 
 ## 7. Hacim kimliği ve temkinli MOVE
 
 **Sürücü harfi ≠ fiziksel disk.** Önemli olan **kaynak hacimde** açılan alandır.
 
 - Hacim kimliği `os.stat(yol).st_dev` ile belirlenir. Bu, Windows'ta birim seri numarasıdır. Dosya ve hacim aynı fonksiyonla karşılaştırılır.
-- Aynı hacmin birden çok bağlama noktası tek kapasite olarak sayılır. Kimliği belirlenemeyen, salt okunur veya çıkarılabilir hacimler hedef olamaz.
+- Aynı hacmin birden çok bağlama noktası tek kapasite olarak sayılır. Gerçek hedefte yazma izni ve farklı bir hacim gerekir.
 - Aynı hacim içinde taşıma **hiçbir zaman** önerilmez.
 - **Kapasite kısıtı (tüm plan için toplam):** her hedef hacim `d` için:
   `Σ taşınan bayt ≤ boş(d) − max(256 MiB, boş(d) × 0,05)`
@@ -138,7 +113,7 @@ Arşivleme kazancı örneklemeye dayalı tahmindir; gerçek bir arşiv oluşturu
 ## 8. Formüller ve maliyet modeli
 
 ```
-toplam_maliyet = w_impact · önem · etki + w_time · dakika + w_risk · risk + w_access · erişim_cezası
+işlem_maliyeti = w_impact · önem · etki + w_time · dakika + w_risk · risk + w_access · erişim_cezası
 ```
 
 | Sabit | KEEP | COMPRESS | MOVE |
@@ -154,14 +129,21 @@ toplam_maliyet = w_impact · önem · etki + w_time · dakika + w_risk · risk +
 | Dengeli | 1,0 | 1,0 | 2,0 | 1,0 |
 | Hız | 1,0 | 2,0 | 1,0 | 0,5 |
 
-**Önem değerleri:** 1 (düşük), 5 (normal, varsayılan), 9 (yüksek). Önem **yalnızca kullanıcının klasör kurallarından** gelir. Dosya yaşına veya adına bakılarak tahmin edilmez. Korunan klasör bir maliyet değil, **kesin kısıttır**.
+**Önem değerleri:** 1–9 (varsayılan 5). Doğrulanmış kopyalar ve kullanılmadığı tahmin edilen geçici dosyalar otomatik 0 alabilir.
+
+**Plan maliyeti** = işlem maliyetleri toplamı + doluluk cezası + net tasarruf cezası.
+
+- Kaynak kazancı taşınan alanı içerir. Net tasarruf = kaynak kazancı − hedefte kullanılan alan.
+- Her hedef diskte doluluk cezası `10 × (son_doluluk⁴ − ilk_doluluk⁴)` olarak bir kez hesaplanır. Doluluk oranı 0 ile 1 arasındadır.
+- Dengeli amaç için ek ceza `3 × max(0, hedef − net_tasarruf) / hedef`. Kaynak amacı bu cezayı kullanmaz. Net amaçta taşıma seçenekleri oluşturulmaz.
+- Planlamada kaynak okuma ve bağlantı hızları 1000 MiB/s olarak sabittir. Tahmini aktarım hızı bu iki değer ile seçilen yazma hızının en düşüğüdür. Bu değerler gerçek aktarımı sınırlamaz.
 
 **SA enerjisi:**
 ```
 enerji(P) = maliyet(P) + α · max(0, hedef − kazanç(P)) / hedef
 α = 2 · r_max · hedef      (r_max = adaylar içindeki en yüksek maliyet/kazanç oranı)
 ```
-Bu kalibrasyonla, hedefi bozan bir adım hiçbir zaman enerjiyi düşürmez. Kapasiteyi aşan komşular doğrudan reddedilir.
+Arama sırasında hedefin altına düşen planlara ek ceza uygulanır. Kapasiteyi aşan komşular doğrudan reddedilir.
 
 **Üst sınır (imkânsızlık kanıtı):**
 - `UB = Σ dosya başına en yüksek kazanç`
@@ -179,8 +161,9 @@ python scripts/benchmark.py               # tam deney (~20 s): results/ altına 
 python scripts/benchmark.py --quick       # hızlı sürüm
 ```
 
-**Test durumu (bu depoda çalıştırıldı):** `pytest -q` → **72 passed**. Kapsam: tarayıcı (boş kök, iç içe kökler, Türkçe karakterler, izin hatası, symlink, sabit bağlantı, bulut yer tutucu, dosyaların değişmediği), diskler, sıkıştırma tahmini, eylemler, puanlama/kapasite, Greedy, SA/HC, kaba kuvvet doğrulaması, CSV/JSON (formül enjeksiyonu dâhil), uçtan uca akış ve arayüzün içe aktarma testi.
-Arayüz, Playwright ile tarayıcıda iki modda (gerçek klasör + sentetik) elle sürülerek de denendi. Otomatik bir UI test paketi **yoktur**.
+Tarayıcı testi için yerel sunucuyu başlatıp `node web/smoke.mjs` çalıştırın.
+
+> Aşağıdaki ölçümler önceki maliyet modeline aittir.
 
 **Deney tasarımı:** 20/100/500/1000 dosya; 1/2/4 hacim; 0/1/3 GiB hedef. Ayrıca şu senaryolar var: sıkıştırma kapalı, taşıma kapalı, hedef dolu, farklı kapasiteli çoklu hedef, ulaşılamaz hedef, öncelik ön ayarları, 20 “Greedy tuzağı” ve 20 küçük (tam aranabilir) senaryo. Greedy bir kez, HC ve SA her senaryoda 10 farklı seed ile çalışır (toplam 1808 koşum).
 
@@ -204,15 +187,13 @@ Grafikler: `results/cost_gap_comparison.png`, `results/runtime_vs_n_files.png`, 
 ## 10. Bilinen sınırlamalar ve yol haritası
 
 **Sınırlamalar:**
-- Gerçek işlem uygulanmaz.
+- Onaylanmış işlemler için geri alma yoktur.
 - Sıkıştırma kazancı örneklemeye dayanır.
 - Maliyet katsayıları sezgiseldir.
 - Windows'ta hacim kimliği `st_dev` ile belirlenir; ağ sürücüleri ve özel bağlama durumları test edilmedi.
 - Tarama varsayılan olarak 2000 dosyayla sınırlıdır.
-- Streamlit tarayıcıda yerel klasör seçici açamadığı için yol metin olarak girilir.
 
 **Yol haritası (MVP dışı):**
-- yalnızca test verisinde, doğrulamalı (checksum) kopyala-sıkıştır demosu;
 - yinelenen dosya raporu (asla otomatik silme yok);
 - kayıtlı tercih profilleri;
 - dosya bazında önem düzenleyici;
@@ -222,14 +203,15 @@ Grafikler: `results/cost_gap_comparison.png`, `results/runtime_vs_n_files.png`, 
 
 ```
 smartstorage-ai/
-  app.py                 Streamlit arayüzü (Türkçe)
+  dashboard.py           Yerel API
+  web/                   React + Tailwind
   smartstorage/
     models.py            değişmez veri sınıfları, durum/neden kodları
     pathutil.py          commonpath tabanlı yol kontrolleri
     scanner.py           salt okunur tarama, güvenli kapsam
     disks.py             psutil hacim keşfi, kimlik, kapasite
     estimate.py          sınırlı zlib sıkıştırma tahmini
-    importance.py        klasör önem kuralları, koruma
+    importance.py        klasör önem kuralları
     actions.py           aday üretimi, problem kurulumu
     scoring.py           maliyet, değerlendirme, üst sınır, enerji
     greedy.py            Greedy + budama

@@ -35,12 +35,10 @@ def snapshot(base: Path) -> dict:
 
 
 def fi(fid: str, size_mib: float, gain_mib: float = 0, importance: int = 5,
-       protected: bool = False, eligible: bool = True, vol: str = "sim:C") -> FileInfo:
+       vol: str = "sim:C") -> FileInfo:
     return FileInfo(fid, f"C:\\T\\{fid}.dat", int(size_mib * MIB), ".dat", 1.7e9, vol,
-                    importance=importance, protected=protected,
-                    eligible=eligible and not protected,
-                    estimated_compress_gain_bytes=int(gain_mib * MIB),
-                    skip_reason="PROTECTED" if protected else None)
+                    importance=importance,
+                    estimated_compress_gain_bytes=int(gain_mib * MIB))
 
 
 def disks(*dest_free_gib: float):
@@ -54,7 +52,7 @@ def disks(*dest_free_gib: float):
 
 def prefs(goal_mib: float, compress=True, move=True, dests=("sim:D",), priority="balanced",
           allow_delete=False):
-    return Preferences("sim:C", int(goal_mib * MIB), compress, move, tuple(dests), (), priority,
+    return Preferences("sim:C", int(goal_mib * MIB), compress, move, tuple(dests), priority,
                        allow_delete=allow_delete)
 
 

@@ -5,25 +5,29 @@ from smartstorage.importance import ImportanceRule, apply_rules, resolve_importa
 
 
 def test_default_importance_is_normal():
-    assert resolve_importance("/u/x.txt", [], []) == (5, False)
+    assert resolve_importance("/u/x.txt", []) == 5
 
 
-def test_closest_parent_wins_and_protection_dominates(tmp_path):
+def test_closest_parent_wins(tmp_path):
     a, b = tmp_path / "A", tmp_path / "A" / "B"
     rules = [ImportanceRule(str(a), 9), ImportanceRule(str(b), 1)]
-    assert resolve_importance(str(b / "f"), rules, [])[0] == 1
-    assert resolve_importance(str(a / "f"), rules, [])[0] == 9
-    imp, prot = resolve_importance(str(b / "f"), rules, [str(a)])
-    assert prot and imp == 9
+    assert resolve_importance(str(b / "f"), rules) == 1
+    assert resolve_importance(str(a / "f"), rules) == 9
 
 
-def test_invalid_importance_rejected():
+@pytest.mark.parametrize("score", range(1, 10))
+def test_slider_importance(score):
+    assert ImportanceRule("/x", score).importance == score
+
+
+@pytest.mark.parametrize("score", [-1, 0, 10, 2.5, True])
+def test_invalid_importance_rejected(score):
     with pytest.raises(ValueError):
-        ImportanceRule("/x", 7)
+        ImportanceRule("/x", score)
 
 
-def test_apply_rules_marks_protected_keep_only(tmp_path):
+def test_apply_rules_assigns_importance(tmp_path):
     from dataclasses import replace
     f = replace(fi("a", 10), path=str(tmp_path / "T" / "a.dat"))
-    out = apply_rules([f], [], [str(tmp_path / "T")])
-    assert out[0].protected and not out[0].eligible and out[0].skip_reason == "PROTECTED"
+    out = apply_rules([f], [ImportanceRule(str(tmp_path / "T"), 8)])
+    assert out[0].importance == 8

@@ -63,11 +63,14 @@ def cost_model(priority: str) -> dict:
     }
 
 
-def estimate_seconds(kind: ActionKind, size_bytes: int) -> float:
+def estimate_seconds(kind: ActionKind, size_bytes: int, move_mib_s=None) -> float:
     """Nominal time proxy — not a runtime guarantee."""
     if kind == ActionKind.KEEP:
         return 0.0
-    return PER_FILE_OVERHEAD_S + size_bytes / THROUGHPUT_BPS[kind]
+    speed = move_mib_s * MIB if kind == ActionKind.MOVE and move_mib_s is not None else THROUGHPUT_BPS[kind]
+    if speed <= 0:
+        raise ValueError("Aktarım hızı pozitif olmalı.")
+    return PER_FILE_OVERHEAD_S + size_bytes / speed
 
 
 def action_cost(importance: int, kind: ActionKind, seconds: float, risk: float,
@@ -86,23 +89,41 @@ def is_allowed(problem: Problem, f: FileInfo, c: CandidateAction) -> bool:
     prefs = problem.preferences
     if c.file_id != f.file_id:
         return False
+    cleanup = f.cleanup_selected(prefs)
+    if cleanup and c.kind != ActionKind.DELETE:
+        return False
     if c.kind == ActionKind.KEEP:
         return c.source_gain_bytes == 0 and c.destination_use_bytes == 0
-    if f.protected or not f.eligible or f.volume_id != prefs.source_volume_id:
-        return False
     if c.kind == ActionKind.COMPRESS:
         return (prefs.allow_compress and c.destination_volume_id is None
                 and 0 < c.source_gain_bytes < f.size_bytes)
     if c.kind == ActionKind.MOVE:
         d = c.destination_volume_id
-        return (prefs.allow_move and d is not None and d != prefs.source_volume_id
+        return (prefs.allow_move and prefs.objective != "net" and d is not None and d != prefs.source_volume_id
                 and d in prefs.allowed_destination_volume_ids and d in problem.capacities
                 and c.source_gain_bytes == f.size_bytes
                 and c.destination_use_bytes == f.size_bytes)
     if c.kind == ActionKind.DELETE:
-        return (prefs.allow_delete and c.destination_volume_id is None
+        return ((prefs.allow_delete or cleanup) and not f.delete_exempt and c.destination_volume_id is None
                 and c.source_gain_bytes == f.size_bytes and c.destination_use_bytes == 0)
     return False
+
+
+def penalties(problem: Problem, gain: int, usage: dict[str, int]) -> tuple[float, float]:
+    """Charge each disk once for the change in its fill pressure."""
+    pressure = 0.0
+    for disk in problem.disks:
+        moved = usage.get(disk.volume_id, 0)
+        if moved:
+            before = (disk.total_bytes - disk.free_bytes) / disk.total_bytes
+            after = before + moved / disk.total_bytes
+            pressure += 10 * (after ** 4 - before ** 4)
+    goal = problem.preferences.goal_bytes
+    net = gain - sum(usage.values())
+    storage = 0.0
+    if goal > 0 and problem.preferences.objective == "balanced":
+        storage = 3 * max(0, goal - net) / goal
+    return pressure, storage
 
 
 def evaluate(problem: Problem, plan: Sequence[int]) -> Evaluation:
@@ -111,6 +132,7 @@ def evaluate(problem: Problem, plan: Sequence[int]) -> Evaluation:
     valid = len(plan) == problem.n_files
     gain = 0
     cost = 0.0
+    seconds = 0.0
     usage: dict[str, int] = {}
     if valid:
         for f, cands, idx in zip(problem.files, problem.candidates, plan):
@@ -123,6 +145,7 @@ def evaluate(problem: Problem, plan: Sequence[int]) -> Evaluation:
                 break
             gain += c.source_gain_bytes
             cost += c.total_cost
+            seconds += c.estimated_seconds
             if c.kind == ActionKind.MOVE:
                 usage[c.destination_volume_id] = usage.get(c.destination_volume_id, 0) + c.destination_use_bytes
     if not valid:
@@ -136,9 +159,12 @@ def evaluate(problem: Problem, plan: Sequence[int]) -> Evaluation:
     if shortfall:
         reasons.append(ReasonCode.GOAL_NOT_MET.value)
     feasible = not overage and not shortfall
+    pressure, storage = penalties(problem, gain, usage)
     return Evaluation(
         feasible=feasible, gain_bytes=gain, goal_shortfall_bytes=shortfall,
-        capacity_overage_bytes=overage, total_cost=cost,
+        capacity_overage_bytes=overage, total_cost=cost + pressure + storage,
+        net_saved_bytes=gain - sum(usage.values()), estimated_seconds=seconds,
+        base_cost=cost, destination_penalty=pressure, storage_penalty=storage,
         status=PlanStatus.FEASIBLE.value if feasible else PlanStatus.INFEASIBLE.value,
         reason_codes=tuple(reasons), destination_usage_bytes=tuple(sorted(usage.items())),
     )
@@ -240,32 +266,38 @@ class PlanState:
         self.problem = problem
         self.choice = list(plan)
         self.gain = 0
-        self.cost = 0.0
+        self.base = 0.0
         self.usage: dict[str, int] = {d: 0 for d in problem.capacities}
         for cands, idx in zip(problem.candidates, self.choice):
             self._add(cands[idx], +1)
 
     def _add(self, c: CandidateAction, sign: int) -> None:
         self.gain += sign * c.source_gain_bytes
-        self.cost += sign * c.total_cost
+        self.base += sign * c.total_cost
         if c.kind == ActionKind.MOVE:
             self.usage[c.destination_volume_id] += sign * c.destination_use_bytes
 
+    @property
+    def cost(self):
+        pressure, storage = penalties(self.problem, self.gain, self.usage)
+        return self.base + pressure + storage
+
     def try_changes(self, changes: Iterable[tuple[int, int]]):
         """Return (gain, cost, capacity_ok) after hypothetical changes."""
-        gain, cost = self.gain, self.cost
-        du: dict[str, int] = {}
+        gain, cost = self.gain, self.base
+        usage = self.usage.copy()
         for i, new in changes:
             old_c = self.problem.candidates[i][self.choice[i]]
             new_c = self.problem.candidates[i][new]
             gain += new_c.source_gain_bytes - old_c.source_gain_bytes
             cost += new_c.total_cost - old_c.total_cost
             if old_c.kind == ActionKind.MOVE:
-                du[old_c.destination_volume_id] = du.get(old_c.destination_volume_id, 0) - old_c.destination_use_bytes
+                usage[old_c.destination_volume_id] -= old_c.destination_use_bytes
             if new_c.kind == ActionKind.MOVE:
-                du[new_c.destination_volume_id] = du.get(new_c.destination_volume_id, 0) + new_c.destination_use_bytes
-        ok = all(self.usage[d] + v <= self.problem.capacities[d] for d, v in du.items())
-        return gain, cost, ok
+                usage[new_c.destination_volume_id] += new_c.destination_use_bytes
+        ok = all(v <= self.problem.capacities[d] for d, v in usage.items())
+        pressure, storage = penalties(self.problem, gain, usage)
+        return gain, cost + pressure + storage, ok
 
     def apply(self, changes: Iterable[tuple[int, int]]) -> None:
         for i, new in changes:

@@ -30,7 +30,7 @@ def _fid(path: str) -> str:
     return hashlib.sha256(path.lower().encode()).hexdigest()[:16]
 
 
-def synthetic_files(n: int, seed: int, protected_fraction: float = 0.1,
+def synthetic_files(n: int, seed: int, high_importance_fraction: float = 0.1,
                     source_vid: str = SOURCE_VID) -> tuple[FileInfo, ...]:
     rng = Random(seed)
     files = []
@@ -49,13 +49,12 @@ def synthetic_files(n: int, seed: int, protected_fraction: float = 0.1,
         path = f"C:\\SimKullanici\\{folder}\\{cat}_{k:04d}{suffix}"
         imp_r = rng.random()
         importance = 1 if imp_r < 0.25 else (9 if imp_r > 0.85 else 5)
-        protected = rng.random() < protected_fraction
+        high = rng.random() < high_importance_fraction
         files.append(FileInfo(
             file_id=_fid(path), path=path, size_bytes=size, suffix=suffix,
             modified_timestamp=1_700_000_000.0 + k * 3600, volume_id=source_vid,
-            importance=9 if protected else importance, protected=protected,
-            eligible=not protected, estimated_compress_gain_bytes=gain,
-            skip_reason="PROTECTED" if protected else None,
+            importance=9 if high else importance,
+            estimated_compress_gain_bytes=gain,
         ))
     return tuple(files)
 
@@ -80,7 +79,7 @@ class ScenarioSpec:
     allow_compress: bool = True
     allow_move: bool = True
     seed: int = 7
-    protected_fraction: float = 0.1
+    high_importance_fraction: float = 0.1
     dest_free_gib: tuple[float, ...] = field(default=())
     priority: str = "balanced"
     family: str = "grid"
@@ -93,7 +92,7 @@ class ScenarioSpec:
 
 
 def make_problem(spec: ScenarioSpec) -> Problem:
-    files = synthetic_files(spec.n_files, spec.seed, spec.protected_fraction)
+    files = synthetic_files(spec.n_files, spec.seed, spec.high_importance_fraction)
     disks = simulated_disks(spec.resolved_dest_free())
     prefs = Preferences(
         source_volume_id=SOURCE_VID, goal_bytes=int(spec.goal_gib * GIB),

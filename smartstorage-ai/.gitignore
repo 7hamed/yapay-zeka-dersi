@@ -6,7 +6,9 @@ venv/
 test_data/
 results/*.csv
 !results/benchmark_summary.csv
-.streamlit/secrets.toml
 .DS_Store
 Thumbs.db
 /*.log
+
+web/node_modules/
+web/dist/

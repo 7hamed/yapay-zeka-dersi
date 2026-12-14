@@ -44,7 +44,6 @@ class ReasonCode(str, Enum):
     EMPTY_SCOPE = "EMPTY_SCOPE"
     NO_ALLOWED_ACTIONS = "NO_ALLOWED_ACTIONS"
     NO_DESTINATION = "NO_DESTINATION"
-    PROTECTED_ONLY = "PROTECTED_ONLY"
     INSUFFICIENT_THEORETICAL_GAIN = "INSUFFICIENT_THEORETICAL_GAIN"
     DESTINATION_CAPACITY = "DESTINATION_CAPACITY"
     SCAN_INCOMPLETE = "SCAN_INCOMPLETE"
@@ -53,19 +52,6 @@ class ReasonCode(str, Enum):
     INVALID_CONFIG = "INVALID_CONFIG"
     GOAL_NOT_MET = "GOAL_NOT_MET"
     INVALID_ASSIGNMENT = "INVALID_ASSIGNMENT"
-
-
-class SkipReason(str, Enum):
-    """Why a file is KEEP-only (FileInfo.skip_reason)."""
-    PROTECTED = "PROTECTED"
-    RISKY_SUFFIX = "RISKY_SUFFIX"
-    HARDLINK = "HARDLINK"
-    CLOUD_PLACEHOLDER = "CLOUD_PLACEHOLDER"
-    RECENTLY_MODIFIED = "RECENTLY_MODIFIED"
-    UNREADABLE = "UNREADABLE"
-    ZERO_SIZE = "ZERO_SIZE"
-    OTHER_VOLUME = "OTHER_VOLUME"
-    UNSTABLE_FILE = "UNSTABLE_FILE"
 
 
 class Priority(str, Enum):
@@ -87,6 +73,8 @@ class DiskInfo:
     simulated: bool = False
     aliases: tuple[str, ...] = ()
     label: str = ""
+    write_mib_s: float = 100.0
+    link_mib_s: float = 1000.0
 
     @property
     def display_name(self) -> str:
@@ -102,10 +90,16 @@ class FileInfo:
     modified_timestamp: float
     volume_id: str
     importance: int = 5
-    protected: bool = False
-    eligible: bool = True
     estimated_compress_gain_bytes: int = 0
-    skip_reason: str | None = None
+    created_ns: int | None = None
+    accessed_ns: int = 0
+    modified_ns: int = 0
+    inode: int = 0
+    attributes: int = 0
+    delete_exempt: bool = False
+
+    def cleanup_selected(self, prefs: Preferences) -> bool:
+        return prefs.cleanup_zero and self.importance == 0 and not self.delete_exempt
 
     @property
     def name(self) -> str:
@@ -134,10 +128,12 @@ class Preferences:
     allow_compress: bool
     allow_move: bool
     allowed_destination_volume_ids: tuple[str, ...] = ()
-    protected_root_paths: tuple[str, ...] = ()
     priority: str = Priority.BALANCED.value
     destination_safety_fraction: float = 0.05
     allow_delete: bool = False
+    objective: str = "balanced"
+    read_mib_s: float = 1000.0
+    cleanup_zero: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,12 +146,17 @@ class Evaluation:
     status: str
     reason_codes: tuple[str, ...]
     destination_usage_bytes: tuple[tuple[str, int], ...] = ()
+    net_saved_bytes: int = 0
+    base_cost: float = 0.0
+    destination_penalty: float = 0.0
+    storage_penalty: float = 0.0
+    estimated_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
 class Problem:
     """Everything an optimizer needs. candidates[i] belongs to files[i];
-    candidates[i][0] is always KEEP."""
+    Index 0 is KEEP except for fixed cleanup rows whose only action is DELETE."""
     files: tuple[FileInfo, ...]
     candidates: tuple[tuple[CandidateAction, ...], ...]
     preferences: Preferences

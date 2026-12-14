@@ -59,7 +59,7 @@ def test_goal_zero_and_empty():
     assert r.feasible and r.evaluation.total_cost == 0
     r = greedy(build_problem([], disks(10), prefs(10)))
     assert not r.feasible and "EMPTY_SCOPE" in r.reason_codes
-    r = greedy(build_problem([fi("a", 100, 60, protected=True)], disks(10), prefs(10)))
-    assert not r.feasible and "PROTECTED_ONLY" in r.reason_codes
+    r = greedy(build_problem([fi("a", 100, 60, importance=9)], disks(10), prefs(10)))
+    assert r.feasible
     r = greedy(build_problem([fi("a", 100, 60)], disks(), prefs(10, compress=False, move=False)))
     assert r.status == ResultStatus.PROVEN_INFEASIBLE.value and "NO_ALLOWED_ACTIONS" in r.reason_codes

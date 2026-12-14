@@ -1,6 +1,6 @@
 """SmartStorage AI — adaptive local storage optimization agent (dry-run MVP).
 
-Core package. Importable without Streamlit; no module performs any write,
+Core package. Independent of the UI; no module performs any write,
 move, compress or delete operation on user files.
 """
 

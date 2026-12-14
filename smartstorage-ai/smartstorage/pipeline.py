@@ -13,12 +13,12 @@ from .models import DiskInfo, OptimizationResult, Preferences, Problem, ScanResu
 from .scanner import DEFAULT_MAX_FILES, scan
 
 
-def analyze_folders(roots: Iterable[str], protected_roots: Iterable[str] = (),
+def analyze_folders(roots: Iterable[str],
                     importance_rules: Iterable[ImportanceRule] = (),
-                    max_files: int = DEFAULT_MAX_FILES, now: float | None = None) -> ScanResult:
+                    max_files: int = DEFAULT_MAX_FILES) -> ScanResult:
     """Read-only scan + bounded compression estimation."""
-    res = scan(list(roots), max_files=max_files, protected_roots=protected_roots,
-               importance_rules=importance_rules, now=now)
+    res = scan(list(roots), max_files=max_files,
+               importance_rules=importance_rules)
     files, warns = estimate_files(res.files)
     return ScanResult(res.roots, files, res.total_bytes, res.warnings + warns, res.skipped,
                       res.truncated, res.source_volume_id, res.reason_codes, res.directories)

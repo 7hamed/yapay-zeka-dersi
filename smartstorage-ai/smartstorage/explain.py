@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .models import (GIB, KIB, MIB, ActionKind, CandidateAction, FileInfo,
-                     OptimizationResult, Problem, ReasonCode, ResultStatus, SkipReason)
+                     OptimizationResult, Problem, ReasonCode, ResultStatus)
 
 ALGORITHM_NAMES_TR = {
     "greedy": "Açgözlü (Greedy)",
@@ -20,9 +20,8 @@ STATUS_TR = {
 
 REASON_TR = {
     ReasonCode.EMPTY_SCOPE.value: "Kapsamda uygun dosya yok.",
-    ReasonCode.NO_ALLOWED_ACTIONS.value: "Hiçbir dosya için KEEP dışında izinli işlem yok (ayarlar veya koruma kuralları).",
+    ReasonCode.NO_ALLOWED_ACTIONS.value: "Hiçbir dosya için KEEP dışında izinli işlem yok.",
     ReasonCode.NO_DESTINATION.value: "Taşımaya izin verildi ancak kaynak hacimden farklı, güvenli bir hedef hacim yok.",
-    ReasonCode.PROTECTED_ONLY.value: "Kapsamdaki tüm dosyalar korunuyor.",
     ReasonCode.INSUFFICIENT_THEORETICAL_GAIN.value: "Tüm dosyalar için mümkün olan en yüksek tahmini kazanç bile hedefin altında (üst sınır kanıtı).",
     ReasonCode.DESTINATION_CAPACITY.value: "Hedef hacimlerin güvenlik payı sonrası boş alanı yetersiz.",
     ReasonCode.SCAN_INCOMPLETE.value: "Tarama eksik (dosya sınırı veya okunamayan yollar); sonuç yalnızca taranan dosyalar içindir.",
@@ -32,19 +31,6 @@ REASON_TR = {
     ReasonCode.GOAL_NOT_MET.value: "Plan hedef alan kazancına ulaşmıyor.",
     ReasonCode.INVALID_ASSIGNMENT.value: "Plan geçersiz atama içeriyor.",
 }
-
-SKIP_TR = {
-    SkipReason.PROTECTED.value: "Koruma kuralı nedeniyle olduğu yerde bırakıldı.",
-    SkipReason.RISKY_SUFFIX.value: "Riskli dosya türü (program/veritabanı vb.); yalnızca KEEP.",
-    SkipReason.HARDLINK.value: "Sabit bağlantılı dosya; taşımak veya sıkıştırmak yer açmaz.",
-    SkipReason.CLOUD_PLACEHOLDER.value: "Bulut/yer tutucu dosya (ör. OneDrive); içeriği okunmadı, yalnızca KEEP.",
-    SkipReason.RECENTLY_MODIFIED.value: "Son 10 dakikada değiştirilmiş; kararsız olabilir, yalnızca KEEP.",
-    SkipReason.UNREADABLE.value: "Okunamadı; yalnızca KEEP.",
-    SkipReason.ZERO_SIZE.value: "Boş dosya; işlem yer açmaz.",
-    SkipReason.OTHER_VOLUME.value: "Kaynak hacimde değil; yalnızca KEEP.",
-    SkipReason.UNSTABLE_FILE.value: "Tarama ile tahmin arasında değişti; yalnızca KEEP.",
-}
-
 
 def _num(x: float, digits: int = 1) -> str:
     return f"{x:.{digits}f}".replace(".", ",")
@@ -85,10 +71,10 @@ def explain_action(problem: Problem, f: FileInfo, c: CandidateAction) -> str:
                 f"{fmt_bytes(c.destination_use_bytes)} kapasite gerekir. Önem {f.importance}/9; "
                 f"maliyet {_num(c.total_cost, 2)}.")
     if c.kind == ActionKind.DELETE:
+        if f.cleanup_selected(problem.preferences):
+            return f"{name}: Puanı 0 olduğu için silme önerildi. Dosya değiştirilmedi."
         return (f"{name}: Silme önerisi; tahmini kaynak alan kazancı "
                 f"{fmt_bytes(c.source_gain_bytes)}. Bu plan dosyayı silmez.")
-    if f.skip_reason:
-        return f"{name}: {SKIP_TR.get(f.skip_reason, 'Yalnızca KEEP uygun.')}"
     return f"{name}: Olduğu yerde bırakıldı (hedef için değiştirilmesi gerekmedi)."
 
 

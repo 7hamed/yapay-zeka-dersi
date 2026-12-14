@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from .importance import RISKY_SUFFIXES, ImportanceRule, apply_rules
-from .models import FileInfo, ReasonCode, ScanResult, SkipReason
+from .importance import ImportanceRule, apply_rules
+from .models import FileInfo, ReasonCode, ScanResult
 from .pathutil import is_volume_root, is_within, norm
 
 #: Project root (folder containing the ``smartstorage`` package).
@@ -22,7 +22,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEST_DATA_DIR = PROJECT_ROOT / "test_data"
 
 DEFAULT_MAX_FILES = 2000
-RECENT_SECONDS = 600  # [v2/C11] 10 minutes
 
 # Windows file attribute flags (stat.FILE_ATTRIBUTE_* exist only on Windows).
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -141,16 +140,12 @@ def _dedupe_roots(roots: Sequence[Path]) -> list[Path]:
 
 
 def scan(roots: Sequence[str], *, max_files: int = DEFAULT_MAX_FILES,
-         protected_roots: Iterable[str] = (),
          importance_rules: Iterable[ImportanceRule] = (),
-         now: float | None = None, recent_seconds: float = RECENT_SECONDS,
-         risky_suffixes: frozenset = RISKY_SUFFIXES,
          max_seconds: float | None = None) -> ScanResult:
     """Read-only metadata scan. Raises ScopeError for invalid roots."""
     if not roots:
         raise ScopeError(ReasonCode.INVALID_CONFIG.value, "En az bir klasör seçin.")
     resolved = _dedupe_roots([validate_root(r) for r in roots])
-    now = time.time() if now is None else now
     t_start = time.perf_counter()
 
     root_devs = {}
@@ -192,6 +187,13 @@ def scan(roots: Sequence[str], *, max_files: int = DEFAULT_MAX_FILES,
                 path = entry.path
                 try:
                     st = os.stat(path, follow_symlinks=False)
+                    attrs = _attrs(st)
+                    if os.name == "nt":
+                        # 0x40000 may mean extended attributes on a direct stat.
+                        # Only directory enumeration reports RECALL_ON_OPEN.
+                        listed = _attrs(entry.stat(follow_symlinks=False))
+                        attrs = ((attrs & ~FILE_ATTRIBUTE_RECALL_ON_OPEN)
+                                 | (listed & FILE_ATTRIBUTE_RECALL_ON_OPEN))
                 except OSError as exc:
                     skipped.append((path, f"Bilgi okunamadı: {type(exc).__name__}"))
                     reason_codes.add(ReasonCode.SCAN_INCOMPLETE.value)
@@ -199,7 +201,6 @@ def scan(roots: Sequence[str], *, max_files: int = DEFAULT_MAX_FILES,
                 if _is_link_like(entry, st):
                     skipped.append((path, "Sembolik bağlantı/junction izlenmedi."))
                     continue
-                attrs = _attrs(st)
                 if stat_mod.S_ISDIR(st.st_mode):
                     if attrs & FILE_ATTRIBUTE_REPARSE_POINT:
                         skipped.append((path, "Yeniden ayrıştırma noktası (reparse point) izlenmedi."))
@@ -217,6 +218,9 @@ def scan(roots: Sequence[str], *, max_files: int = DEFAULT_MAX_FILES,
                 if not stat_mod.S_ISREG(st.st_mode):
                     skipped.append((path, "Normal dosya değil."))
                     continue
+                if st.st_dev != source_dev:
+                    skipped.append((path, "Kaynak hacmin dışında."))
+                    continue
                 key = norm(path)
                 if key in seen:
                     continue
@@ -224,8 +228,7 @@ def scan(roots: Sequence[str], *, max_files: int = DEFAULT_MAX_FILES,
                     truncated = True
                     break
                 seen.add(key)
-                files.append(_make_file(path, st, attrs, source_dev, source_volume_id,
-                                        now, recent_seconds, risky_suffixes))
+                files.append(_make_file(path, st, attrs, source_volume_id))
             # reverse so that pop() visits subdirectories in sorted order
             stack.extend(reversed(subdirs))
         if truncated:
@@ -238,7 +241,7 @@ def scan(roots: Sequence[str], *, max_files: int = DEFAULT_MAX_FILES,
     if skipped:
         warnings.append(f"{len(skipped)} öğe atlandı (bağlantı, izin veya kapsam dışı).")
 
-    files_t = apply_rules(files, importance_rules, protected_roots)
+    files_t = apply_rules(files, importance_rules)
     if not files_t:
         reason_codes.add(ReasonCode.EMPTY_SCOPE.value)
     return ScanResult(
@@ -249,28 +252,12 @@ def scan(roots: Sequence[str], *, max_files: int = DEFAULT_MAX_FILES,
     )
 
 
-def _make_file(path: str, st: os.stat_result, attrs: int, source_dev: int,
-               source_volume_id: str, now: float, recent_seconds: float,
-               risky_suffixes: frozenset) -> FileInfo:
+def _make_file(path: str, st: os.stat_result, attrs: int, source_volume_id: str) -> FileInfo:
     suffix = os.path.splitext(path)[1].lower()
-    skip: str | None = None
-    if st.st_dev != source_dev:
-        skip = SkipReason.OTHER_VOLUME.value
-    elif attrs & CLOUD_ATTRS or attrs & FILE_ATTRIBUTE_REPARSE_POINT:
-        skip = SkipReason.CLOUD_PLACEHOLDER.value
-    elif getattr(st, "st_nlink", 1) > 1:
-        skip = SkipReason.HARDLINK.value
-    elif st.st_size == 0:
-        skip = SkipReason.ZERO_SIZE.value
-    elif suffix in risky_suffixes:
-        skip = SkipReason.RISKY_SUFFIX.value
-    elif now - st.st_mtime < recent_seconds:
-        skip = SkipReason.RECENTLY_MODIFIED.value
-    elif not os.access(path, os.R_OK):
-        skip = SkipReason.UNREADABLE.value
     return FileInfo(
         file_id=file_id_for(path), path=path, size_bytes=int(st.st_size), suffix=suffix,
         modified_timestamp=float(st.st_mtime),
-        volume_id=f"dev:{st.st_dev:x}" if st.st_dev != source_dev else source_volume_id,
-        importance=5, protected=False, eligible=skip is None, skip_reason=skip,
+        created_ns=getattr(st, "st_birthtime_ns", st.st_ctime_ns if os.name == "nt" else None),
+        accessed_ns=st.st_atime_ns, modified_ns=st.st_mtime_ns, inode=st.st_ino, attributes=attrs,
+        volume_id=source_volume_id,
     )

@@ -25,7 +25,7 @@ def sanitize_cell(value):
 
 
 def _chosen(problem: Problem, result: OptimizationResult):
-    """Yield (file, candidate) for every file. Infeasible result => all KEEP."""
+    """Yield (file, candidate) for every file. Falls back to each starting action."""
     for f, cands in zip(problem.files, problem.candidates):
         aid = result.plan.get(f.file_id) if result.plan else None
         c = next((x for x in cands if x.id == aid), cands[0])
@@ -36,6 +36,7 @@ def plan_rows(problem: Problem, result: OptimizationResult) -> list[dict]:
     rows = []
     for f, c in _chosen(problem, result):
         rows.append({
+            "cleanup": f.cleanup_selected(problem.preferences),
             "file_id": f.file_id, "path": f.path, "size_bytes": f.size_bytes,
             "importance": f.importance, "action": c.kind.value,
             "target_volume_id": c.destination_volume_id or "",
@@ -52,7 +53,7 @@ def to_csv(problem: Problem, result: OptimizationResult) -> str:
     w = csv.DictWriter(buf, fieldnames=CSV_COLUMNS, quoting=csv.QUOTE_MINIMAL)
     w.writeheader()
     for row in plan_rows(problem, result):
-        w.writerow({k: sanitize_cell(v) for k, v in row.items()})
+        w.writerow({k: sanitize_cell(row[k]) for k in CSV_COLUMNS})
     return buf.getvalue()
 
 
@@ -77,6 +78,7 @@ def report_dict(problem: Problem, result: OptimizationResult) -> dict:
         "algorithm": result.algorithm,
         "status": result.status,
         "estimated_gain_bytes": ev.gain_bytes if (ev and result.feasible) else 0,
+        "net_saved_bytes": ev.net_saved_bytes if (ev and result.feasible) else 0,
         "total_cost": round(ev.total_cost, 6) if (ev and result.feasible) else 0.0,
         "destination_usage_bytes": usage,
         "destination_capacity_bytes": dict(problem.capacities),

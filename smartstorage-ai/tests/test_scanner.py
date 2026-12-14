@@ -5,7 +5,7 @@ import pytest
 
 from conftest import snapshot
 from smartstorage import scanner
-from smartstorage.models import ReasonCode, SkipReason
+from smartstorage.models import ReasonCode
 from smartstorage.scanner import ScopeError, scan, validate_root
 
 
@@ -109,7 +109,7 @@ def test_commonpath_not_prefix(tmp_path):
     assert not is_within(tmp_path / "Database" / "x", tmp_path / "Data")
 
 
-def test_hardlink_recent_zero_and_risky_are_keep_only(tree):
+def test_hardlink_recent_zero_and_risky_allow_move_and_delete(tree):
     root = tree({"h.txt": b"h" * 9000, "zero.txt": b"", "prog.exe": b"e" * 9000,
                  "new.txt": b"n" * 9000, "normal.txt": b"q" * 9000})
     try:
@@ -118,12 +118,18 @@ def test_hardlink_recent_zero_and_risky_are_keep_only(tree):
         pytest.skip("hard links not supported")
     os.utime(root / "new.txt", None)  # now = recently modified
     res = scan([str(root)])
-    by = {f.name: f for f in res.files}
-    assert by["h.txt"].skip_reason == SkipReason.HARDLINK.value
-    assert by["zero.txt"].skip_reason == SkipReason.ZERO_SIZE.value
-    assert by["prog.exe"].skip_reason == SkipReason.RISKY_SUFFIX.value
-    assert by["new.txt"].skip_reason == SkipReason.RECENTLY_MODIFIED.value
-    assert by["normal.txt"].eligible and by["normal.txt"].skip_reason is None
+    assert {f.name for f in res.files} == {"h.txt","h2.txt","zero.txt","prog.exe","new.txt","normal.txt"}
+    assert_move_and_delete(res)
+
+
+def assert_move_and_delete(res):
+    from smartstorage.actions import build_problem
+    from smartstorage.models import Preferences, DiskInfo
+    disk = DiskInfo("test", "target", 10**10, 10**10, True, True)
+    prefs = Preferences(res.source_volume_id, 1, False, True, ("test",), allow_delete=True)
+    problem = build_problem(res.files, [disk], prefs)
+    for choices in problem.candidates:
+        assert [c.kind.value for c in choices] == ["KEEP", "MOVE", "DELETE"]
 
 
 def test_cloud_placeholder_is_never_sampled(tree, monkeypatch):
@@ -137,8 +143,7 @@ def test_cloud_placeholder_is_never_sampled(tree, monkeypatch):
 
     monkeypatch.setattr(scanner, "_make_file", patched)
     res = scan([str(root)])
-    f = res.files[0]
-    assert f.skip_reason == SkipReason.CLOUD_PLACEHOLDER.value and not f.eligible
+    assert_move_and_delete(res)
     from smartstorage import estimate
     with mock.patch.object(estimate, "estimate_file_gain", side_effect=AssertionError("read!")):
         files, _ = estimate.estimate_files(res.files)
@@ -152,12 +157,12 @@ def test_truncation_is_signalled(tree):
     assert ReasonCode.SCAN_INCOMPLETE.value in res.reason_codes
 
 
-def test_protected_and_importance_rules(tree):
+def test_importance_rules(tree):
     from smartstorage.importance import ImportanceRule
     root = tree({"Önemli/a.txt": b"a" * 10, "Loglar/b.log": b"b" * 10, "c.txt": b"c" * 10})
-    res = scan([str(root)], protected_roots=[str(root / "Önemli")],
+    res = scan([str(root)],
                importance_rules=[ImportanceRule(str(root / "Loglar"), 1)])
     by = {f.name: f for f in res.files}
-    assert by["a.txt"].protected and not by["a.txt"].eligible
+    assert by["a.txt"].importance == 5
     assert by["b.log"].importance == 1
     assert by["c.txt"].importance == 5

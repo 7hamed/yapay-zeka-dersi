@@ -3,7 +3,7 @@ import random
 
 from smartstorage.estimate import (MIN_FILE_SIZE, credible_threshold, estimate_file_gain,
                                    estimate_files, gain_from_ratio, sample_offsets)
-from smartstorage.models import MIB, SkipReason
+from smartstorage.models import MIB
 from smartstorage.scanner import scan
 
 from conftest import OLD
@@ -49,7 +49,7 @@ def test_unstable_file_detected(tmp_path):
     res = scan([str(tmp_path)])
     _write(f, b"a" * (3 * MIB))  # changes size after scan
     files, _ = estimate_files(res.files)
-    assert files[0].skip_reason == SkipReason.UNSTABLE_FILE.value and not files[0].eligible
+    assert files == res.files
 
 
 def test_read_error_does_not_crash(tmp_path):
@@ -58,4 +58,4 @@ def test_read_error_does_not_crash(tmp_path):
     res = scan([str(tmp_path)])
     f.unlink()
     files, warnings = estimate_files(res.files)
-    assert not files[0].eligible
+    assert files == res.files and warnings
